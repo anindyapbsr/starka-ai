@@ -540,6 +540,183 @@ REQUEST_TIMEOUT=60          # timeout request ke 9Router (detik)
 
 ---
 
+## Penjelasan Teknis Sistem RAG
+
+### Jenis Arsitektur RAG yang Digunakan
+
+**Online RAG (Web-Augmented RAG) — Modular RAG**
+
+Sistem ini menggunakan arsitektur Online RAG di mana retriever adalah search engine eksternal (internet) bukan vector database lokal. Disebut Modular RAG karena pipeline-nya terdiri dari modul-modul independen: guardrail, query transformer, retriever, context assembler, dan generator.
+
+```python
+# bot.py — bukti: setiap pesan langsung trigger web search, tidak ada vector DB
+search_results = await asyncio.to_thread(search_web, user_text)
+search_context = format_search_context(search_results)
+system_prompt = build_system_prompt(search_context)
+```
+
+---
+
+### Document Extractor & Chunking
+
+Tidak menggunakan document extractor dan chunking berbasis file statis. Sebagai gantinya, sistem menggunakan **snippet extraction otomatis** dari hasil pencarian web (DDGS/Yahoo Search) yang mengembalikan ringkasan teks ±450 karakter per URL. Snippet ini berfungsi sebagai pengganti chunk dokumen yang sudah ringkas dan relevan tanpa perlu dipotong secara manual.
+
+```python
+# services/web_search_service.py — bukti: snippet dari search engine, bukan dari file
+snippet = (r.get("body") or "").strip()
+if len(snippet) > 450:
+    snippet = snippet[:447] + "..."
+results.append({"title": title, "url": url, "snippet": snippet})
+```
+
+Tidak ada `PdfReader`, `Document`, atau `split_text()` di proyek ini.
+
+---
+
+### Model Embedding
+
+Tidak menggunakan model embedding. Relevansi dokumen ditentukan oleh algoritma ranking Yahoo Search, bukan cosine similarity antar vektor. Pendekatan ini sesuai dengan arsitektur Online RAG yang mengandalkan search engine eksternal sebagai retriever, bukan vector database lokal.
+
+```python
+# requirements.txt — bukti: tidak ada sentence-transformers, chromadb, atau library embedding
+python-telegram-bot==21.10
+openai>=1.30.0
+python-dotenv>=1.0.0
+ddgs>=9.0.0        # ← search engine sebagai retriever, bukan embedding model
+```
+
+---
+
+### Metode dan Teknologi Vector Database
+
+Tidak menggunakan vector database. Arsitektur Online RAG pada sistem ini tidak memerlukan penyimpanan vektor karena retrieval dilakukan secara real-time ke internet setiap kali ada query. Penyimpanan satu-satunya adalah RAM (in-memory) untuk conversation history sementara per sesi pengguna.
+
+```python
+# bot.py — bukti: storage hanya di-memory, bukan database
+states: dict[int, ChatState] = defaultdict(ChatState)
+
+@dataclass
+class ChatState:
+    history: list = field(default_factory=list)   # disimpan di RAM
+    last_category: str = "general"
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+```
+
+---
+
+### Query Encoder
+
+Query encoder menggunakan **rule-based transformation** melalui fungsi `_build_web_query()` dan `_build_social_query()`. Proses transformasi meliputi: penambahan scope waktu (tahun 2026) jika tidak disebutkan, penambahan scope geografis (Indonesia) jika tidak ada nama kota, penambahan kata disambiguasi untuk query terlalu pendek, dan penambahan filter `site:` spesifik untuk sosial media. Untuk input gambar, `build_image_search_query()` mengekstrak nama event dan tanggal dari hasil pembacaan vision model.
+
+```python
+# services/web_search_service.py — bukti: query transformation rule-based
+def _build_web_query(user_query: str) -> str:
+    if not has_time:
+        additions.append("2026")          # tambah scope waktu
+    if not has_location:
+        additions.append("Indonesia")     # tambah scope geografis
+    if word_count <= 3:
+        if any(w in q_lower for w in ["wisata", "destinasi"]):
+            additions.append("terbaik")   # disambiguasi wisata
+        elif any(w in q_lower for w in ["konser", "festival"]):
+            additions.append("jadwal tiket")  # disambiguasi event
+    return f"{q} {' '.join(additions)}".strip()
+
+def _build_social_query(user_query: str) -> str:
+    social_suffix = "site:instagram.com OR site:tiktok.com OR site:twitter.com OR site:youtube.com"
+    return f"{q} {social_suffix}"
+```
+
+---
+
+### Similarity Search Engine
+
+Menggunakan **Yahoo Search** melalui library DDGS (`ddgs>=9.0.0`) dengan konfigurasi: region `id-id` untuk prioritas konten Indonesia, timelimit 1 bulan terakhir agar hasil selalu terkini, dan alokasi 60% hasil dari web umum serta 40% dari sosial media. Deduplication dilakukan setelah hasil dari kedua channel digabungkan untuk menghapus URL duplikat.
+
+```python
+# services/web_search_service.py — bukti: Yahoo Search sebagai similarity/relevance engine
+PREFERRED_BACKENDS = ["yahoo", "auto"]
+
+ddgs = DDGS(timeout=SEARCH_TIMEOUT)
+raw = ddgs.text(
+    query,
+    region="id-id",         # prioritas konten Indonesia
+    safesearch="moderate",
+    max_results=max_results,
+    backend=backend,         # yahoo
+    timelimit=timelimit,     # "m" = 1 bulan terakhir
+)
+
+# Alokasi dual-channel
+web_n    = max(2, int(max_results * 0.6))   # 60% web umum
+social_n = max(2, max_results - web_n)       # 40% sosial media
+
+combined = _deduplicate(web_results + social_results)  # hapus duplikat
+```
+
+---
+
+### Context & Prompt Assembler
+
+Context assembler terdiri dari dua fungsi: `format_search_context()` yang memformat hasil pencarian menjadi blok teks berlabel per sumber (🌐 Web, 📸 Instagram, ▶️ YouTube, dll.), dan `build_system_prompt()` yang menyusun prompt final berisi system prompt + hasil pencarian + instruksi wajib sitasi URL + conversation history (maksimal 10 pesan) + pesan pengguna. Untuk input gambar, ditambahkan blok hasil pembacaan vision model sebelum instruksi sitasi.
+
+```python
+# services/web_search_service.py — bukti: format_search_context() labeling per sumber
+def format_search_context(results: list[dict]) -> str:
+    for i, r in enumerate(results, start=1):
+        label = _label_source(r.get("url", ""), channel)  # 🌐 Web / 📸 Instagram / dll.
+        lines.append(f"[Sumber {i} — {label}]")
+        lines.append(f"Judul : {r['title']}")
+        lines.append(f"URL   : {r['url']}")
+        lines.append(f"Info  : {r['snippet']}")
+
+# bot.py — bukti: build_system_prompt() assembles full prompt
+def build_system_prompt(search_context: str = "") -> str:
+    prompt = BASE_PROMPT.format(now=now)
+    if search_context.strip():
+        prompt += search_context
+        prompt += "INSTRUKSI: WAJIB sertakan tautan URL sumbernya."
+    return prompt
+
+# bot.py — bukti: prompt final = system + history + user message
+messages = [
+    {"role": "system", "content": system_prompt},  # prompt + search context
+    *state.history,                                  # maks 10 pesan terakhir
+    {"role": "user", "content": user_text},          # pesan pengguna
+]
+```
+
+---
+
+### Large Language Model (LLM)
+
+Menggunakan **Gemini 3.5 Flash Lite** sebagai model default, diakses melalui **9Router** (gateway lokal di `localhost:20128`) dengan antarmuka kompatibel OpenAI API. Konfigurasi: temperature 0.5, max output tokens 4096, timeout 60 detik. Model yang sama digunakan untuk teks maupun vision (membaca gambar/poster). Model dapat diganti tanpa mengubah kode, cukup mengubah variabel `MODEL_GENERAL` di file `.env`.
+
+```python
+# bot.py — bukti: LLM via 9Router dengan AsyncOpenAI client
+client = AsyncOpenAI(
+    api_key=ROUTER_API_KEY,
+    base_url=ROUTER_BASE_URL,   # http://localhost:20128/v1
+    timeout=float(REQUEST_TIMEOUT),
+)
+
+MODELS = {
+    "general": os.getenv("MODEL_GENERAL", "gemini/gemini-3.5-flash-lite"),
+}
+MODEL_VISION = os.getenv("MODEL_VISION", "gemini/gemini-3.5-flash-lite")
+TEMPERATURES = {"general": 0.5}
+
+# bot.py — bukti: konfigurasi request ke LLM
+response = await client.chat.completions.create(
+    model=model,            # gemini/gemini-3.5-flash-lite
+    messages=messages,
+    max_tokens=MAX_TOKENS,  # 4096
+    temperature=temperature, # 0.5
+)
+```
+
+---
+
 ## Status Proyek
 
 STARKA AI adalah chatbot Telegram yang berfokus pada satu domain: informasi event, konser, festival, dan wisata di Indonesia. Proyek ini menggabungkan pencarian web real-time (Online RAG), kemampuan membaca gambar/poster (Vision), guardrail topik, dan integrasi model AI melalui 9Router dalam satu aplikasi Python yang ringan.
