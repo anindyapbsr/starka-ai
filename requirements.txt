@@ -1,0 +1,14 @@
+# STARKA AI — Dependencies
+# Install: pip install -r requirements.txt
+
+# Telegram Bot
+python-telegram-bot==21.10
+
+# OpenAI-compatible client (untuk 9Router)
+openai>=1.30.0
+
+# Environment variables
+python-dotenv>=1.0.0
+
+# Web Search (Real-Time Retrieval) — tanpa API key
+ddgs>=9.0.0

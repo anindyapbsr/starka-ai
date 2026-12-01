@@ -1,204 +1,556 @@
 <div align="center">
-  <p align="center">
   <img src="./starka_banner.png?raw=true" alt="STARKA AI Banner" width="100%">
-</p>
 
   <h1>STARKA AI</h1>
-  <p><strong>Telegram AI Chatbot · 9Router-powered · Python</strong></p>
-  <p>Chatbot AI berbasis Telegram dengan integrasi model AI melalui 9Router.</p>
+  <p><strong>Telegram Chatbot · 9Router-powered · Online RAG · Event & Wisata Specialist</strong></p>
+  <p>Chatbot AI berbasis Telegram yang berspesialisasi sebagai asisten informasi event, konser, festival, dan wisata di Indonesia, dengan arsitektur RAG Online (Real-Time Web Retrieval) dan kemampuan membaca poster/gambar.</p>
 </div>
 
 ---
 
 ## Tentang Proyek
 
-**STARKA AI** adalah aplikasi chatbot berbasis Telegram yang dikembangkan menggunakan Python. Aplikasi ini memungkinkan pengguna mengirimkan pesan melalui Telegram dan menerima respons yang dihasilkan oleh model AI.
+**STARKA AI** adalah chatbot Telegram yang dirancang khusus sebagai asisten informasi event dan wisata. Bot ini menggunakan arsitektur **Online RAG** — setiap pertanyaan pengguna secara otomatis memicu pencarian web real-time sebelum dikirim ke model AI, sehingga jawaban yang diberikan selalu berbasis informasi terkini dari internet, bukan pengetahuan statis model.
 
-STARKA AI menggunakan 9Router sebagai gateway untuk menghubungkan aplikasi dengan model AI melalui API yang kompatibel dengan OpenAI.
+Bot ini menggunakan **9Router** sebagai gateway yang menghubungkan ke model AI, dan **DDGS (DuckDuckGo Search)** sebagai retriever real-time yang mencakup hasil dari situs web maupun platform sosial media (Instagram, TikTok, Twitter/X, YouTube).
+
+---
+
+## Daftar Isi
+
+- [Overview](#overview)
+- [Fitur Utama](#fitur-utama)
+- [Arsitektur Sistem](#arsitektur-sistem)
+- [Cara Kerja Sistem](#cara-kerja-sistem)
+- [Teknologi yang Digunakan](#teknologi-yang-digunakan)
+- [Online RAG Pipeline](#online-rag-pipeline)
+- [Integrasi 9Router](#integrasi-9router)
+- [Web Search Service](#web-search-service)
+- [Vision & Poster Reading](#vision--poster-reading)
+- [Guardrail & Domain Focus](#guardrail--domain-focus)
+- [Integrasi Telegram Bot](#integrasi-telegram-bot)
+- [Pencatatan dan Analitik Token](#pencatatan-dan-analitik-token)
+- [Struktur Proyek](#struktur-proyek)
+- [Menjalankan Aplikasi](#menjalankan-aplikasi)
+- [Konfigurasi Environment](#konfigurasi-environment)
+- [Keamanan](#keamanan)
+- [Status Proyek](#status-proyek)
+
+---
+
+## Overview
+
+STARKA AI dibangun dengan satu tujuan tunggal: menjadi asisten terpercaya untuk menemukan informasi **event, konser, festival, tempat wisata, dan promo perjalanan** di Indonesia secara real-time.
+
+Berbeda dari chatbot umum yang mengandalkan pengetahuan bawaan model AI (yang bisa kedaluwarsa), STARKA AI selalu mencari informasi terkini dari internet setiap kali pengguna bertanya. Hasil pencarian tersebut diinjeksi ke dalam konteks prompt sebelum dikirim ke model AI, dan model diwajibkan menyertakan tautan sumber di setiap jawaban.
+
+Selain menerima teks, bot juga dapat membaca **foto poster konser atau tempat wisata** yang dikirim pengguna — mengekstrak informasi dari gambar, lalu otomatis mencari detail lebih lanjut (harga tiket, jadwal, lokasi) dari web.
+
+---
 
 ## Fitur Utama
 
-- **Telegram Integration** — menerima pesan dan mengirimkan respons melalui Telegram.
-- **AI Model Integration** — menghubungkan chatbot dengan model AI melalui 9Router.
-- **Automatic Model Routing** — memilih model berdasarkan konfigurasi dan jenis pesan jika fitur routing tersedia pada implementasi.
-- **Conversation History** — mempertahankan konteks percakapan selama sesi sesuai mekanisme memori yang diterapkan.
-- **Command Handling** — menyediakan perintah bot seperti `/start`, `/model`, `/mode`, dan `/reset` sesuai implementasi.
+### 1. Online RAG (Real-Time Web Retrieval)
+Setiap pertanyaan memicu pencarian web otomatis sebelum dikirim ke AI. Hasil pencarian digunakan sebagai konteks langsung, bukan sebagai dokumen statis.
 
-## Alur Sistem
+- Pencarian mencakup **web umum** (situs tiket, berita, blog wisata) dan **sosial media** (Instagram, TikTok, Twitter/X, YouTube)
+- Hasil dibatasi 1 bulan terakhir secara default agar selalu terkini
+- Setiap jawaban AI wajib menyertakan URL sumber
 
-```text
-Pengguna
-   |
-   v
-Telegram
-   |
-   v
-Telegram Bot API
-   |
-   v
-STARKA AI
-(bot.py / Python)
-   |
-   v
-Pemrosesan Pesan
-   |
-   v
-Pemilihan Model AI
-   |
-   v
-9Router API
-localhost:20128/v1
-   |
-   v
-Provider / Model AI
-   |
-   v
-Respons AI
-   |
-   v
-Telegram Bot API
-   |
-   v
-Pengguna menerima respons
+### 2. Vision + Web Search untuk Poster/Gambar
+Bot dapat menerima foto dan memprosesnya dalam pipeline terintegrasi:
+
+- Vision model membaca isi gambar (nama event, artis, tanggal, venue, harga)
+- Guardrail menolak gambar yang tidak relevan (selfie, makanan, dll.)
+- Query diekstrak otomatis dari hasil pembacaan gambar
+- Web search dijalankan berdasarkan query tersebut
+- Jawaban final menggabungkan info dari gambar + hasil pencarian web + sitasi URL
+
+### 3. Guardrail & Domain Focus
+Bot secara ketat hanya melayani topik event dan wisata.
+
+- Pertanyaan di luar topik (coding, matematika, curhat, politik, dll.) ditolak dengan sopan
+- Guardrail bekerja di level teks maupun gambar
+- Sapaan dan pertanyaan ambigu ditangani dengan pesan ramah
+
+### 4. Query Transformation
+Kueri pengguna ditransformasi sebelum dikirim ke search engine:
+
+- Tambah scope waktu ("2026") jika tidak disebutkan
+- Tambah scope geografis ("Indonesia") jika tidak ada nama kota/wilayah
+- Tambah kata disambiguasi untuk kueri terlalu pendek
+- Kueri sosmed diberi filter `site:` spesifik per platform
+
+### 5. Anti-Halusinasi
+Model AI secara eksplisit diinstruksikan:
+
+- Hanya merangkum informasi dari hasil pencarian yang tersedia
+- Dilarang mengarang jadwal, harga, atau tanggal
+- Jika informasi tidak ditemukan, nyatakan terus terang dan arahkan ke sumber resmi
+
+### 6. Conversation History
+Bot mempertahankan konteks percakapan per pengguna:
+
+- Menyimpan hingga 10 pesan terakhir
+- Maksimal 12.000 karakter total riwayat
+- Riwayat dapat dihapus dengan `/reset`
+
+### 7. Rate Limiting
+Perlindungan terhadap spam dan penggunaan berlebihan:
+
+- Maksimal 10 pesan per menit per pengguna
+- Whitelist opsional via `ALLOWED_USER_IDS`
+
+---
+
+## Arsitektur Sistem
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                       PENGGUNA                              │
+│               (Telegram Mobile / Desktop)                   │
+└───────────────────────┬─────────────────────────────────────┘
+                        │ Teks / Foto
+                        ▼
+┌─────────────────────────────────────────────────────────────┐
+│                  TELEGRAM BOT API                           │
+│            (python-telegram-bot v21)                        │
+└───────────────────────┬─────────────────────────────────────┘
+                        │
+                        ▼
+┌─────────────────────────────────────────────────────────────┐
+│                      bot.py                                 │
+│                                                             │
+│  ┌─────────────────────────────────────────────────────┐   │
+│  │  GUARDRAIL LAYER                                    │   │
+│  │  classify_query() / is_image_on_topic()             │   │
+│  │  on_topic → lanjut | off_topic → tolak              │   │
+│  └────────────────────┬────────────────────────────────┘   │
+│                       │                                     │
+│  ┌────────────────────▼────────────────────────────────┐   │
+│  │  RETRIEVAL LAYER (Online RAG)                       │   │
+│  │                                                     │   │
+│  │  Teks: search_web()                                 │   │
+│  │  ├── Web Query  → Yahoo backend                    │   │
+│  │  │   (tiket, berita, blog wisata)                  │   │
+│  │  └── Social Query → site: filter                   │   │
+│  │      (Instagram, TikTok, Twitter/X, YouTube)       │   │
+│  │                                                     │   │
+│  │  Foto: Vision Model → build_image_search_query()   │   │
+│  │        → search_web() berdasarkan isi gambar       │   │
+│  └────────────────────┬────────────────────────────────┘   │
+│                       │                                     │
+│  ┌────────────────────▼────────────────────────────────┐   │
+│  │  AUGMENTATION LAYER                                 │   │
+│  │  build_system_prompt(search_context)                │   │
+│  │  System Prompt + Hasil Web + Riwayat Percakapan    │   │
+│  └────────────────────┬────────────────────────────────┘   │
+│                       │                                     │
+└───────────────────────┼─────────────────────────────────────┘
+                        │
+                        ▼
+┌─────────────────────────────────────────────────────────────┐
+│                    9ROUTER                                  │
+│          Gateway AI (localhost:20128/v1)                    │
+│    Routing ke provider: Gemini / Claude / Qwen / dll.      │
+└───────────────────────┬─────────────────────────────────────┘
+                        │ Jawaban + Sitasi URL
+                        ▼
+                    PENGGUNA
 ```
 
-9Router berfungsi sebagai gateway lokal untuk meneruskan permintaan dari STARKA AI ke model AI yang telah dikonfigurasi. Proses pemilihan model mengikuti aturan routing yang diterapkan dalam aplikasi.
+---
 
-## Teknologi
+## Cara Kerja Sistem
 
-| Teknologi             | Fungsi                                        |
-| --------------------- | --------------------------------------------- |
-| Python                | Bahasa pemrograman utama                      |
-| python-telegram-bot   | Integrasi dengan Telegram Bot API             |
-| OpenAI-compatible API | Antarmuka komunikasi dengan model AI          |
-| 9Router               | Gateway untuk mengakses provider dan model AI |
-| python-dotenv         | Membaca konfigurasi dari file environment     |
-| Git dan GitHub        | Pengelolaan kode sumber dan kolaborasi        |
+### Alur Pesan Teks
 
-## Requirement
+1. **Pengguna mengirim pertanyaan** melalui Telegram, misalnya: *"Konser apa yang ada di Surabaya bulan ini?"*
+2. **Guardrail mengklasifikasi** apakah pertanyaan relevan dengan topik event/wisata. Jika tidak relevan, bot menolak dengan sopan tanpa memanggil AI.
+3. **Query Transformation** menyesuaikan kueri pencarian: *"Konser apa yang ada di Surabaya bulan ini? 2026"*
+4. **Web search dijalankan** secara paralel ke dua channel:
+   - Web umum: situs tiket.com, loket.com, berita event lokal
+   - Sosial media: Instagram, TikTok, YouTube dengan filter `site:`
+5. **Hasil pencarian diformat** dan diinjeksi ke System Prompt sebagai konteks.
+6. **Prompt dikirim ke 9Router** beserta riwayat percakapan dan instruksi wajib sitasi URL.
+7. **Model AI menghasilkan jawaban** yang merangkum informasi dari hasil pencarian, dilengkapi tautan sumber di setiap poin.
+8. **Jawaban dikirim ke pengguna** melalui Telegram dengan format HTML (bold, link, bullet points).
 
-Sebelum menjalankan aplikasi, siapkan:
+### Alur Pesan Foto/Gambar
 
-- Python 3.11+ atau versi yang sesuai dengan dependensi.
-- Git.
-- Akun Telegram.
-- Token bot Telegram dari [@BotFather](https://t.me/BotFather).
-- 9Router yang sudah terpasang dan berjalan.
-- Provider AI dan model yang sudah dikonfigurasi di 9Router.
-- Koneksi internet untuk komunikasi dengan Telegram dan provider AI.
+1. **Pengguna mengirim foto** poster konser, flyer festival, atau foto tempat wisata.
+2. **Vision model membaca gambar** dan mengekstrak informasi: nama event, artis, tanggal, venue, harga tiket.
+3. **Guardrail gambar** memeriksa apakah konten relevan. Foto selfie, makanan, atau konten acak ditolak.
+4. **Query diekstrak** dari hasil pembacaan gambar menggunakan `build_image_search_query()`.
+5. **Web search dijalankan** berdasarkan query tersebut untuk mencari info terkini (harga tiket, jadwal resmi, dll.).
+6. **Jawaban final** menggabungkan info dari gambar + hasil web + sitasi URL.
 
-Node.js dan npm diperlukan jika metode instalasi 9Router yang digunakan membutuhkannya.
+---
 
-## Instalasi
+## Teknologi yang Digunakan
 
-### 1. Clone Repository
+| Komponen | Teknologi | Peran |
+|---|---|---|
+| **Interface** | Telegram Bot API | Menerima dan mengirim pesan pengguna |
+| **Bot Framework** | python-telegram-bot 21 | Handler perintah, polling, pesan |
+| **AI Gateway** | 9Router (localhost:20128) | Proxy ke provider model AI |
+| **LLM** | Gemini 3.5 Flash Lite (default) | Generate jawaban & rangkum hasil search |
+| **Vision Model** | Gemini 3.5 Flash Lite | Membaca isi gambar/poster |
+| **Web Search** | DDGS (DuckDuckGo Search) | Pencarian real-time tanpa API key |
+| **Sosial Media Search** | DDGS + `site:` filter | Konten Instagram, TikTok, YouTube, Twitter/X |
+| **HTTP Client AI** | openai (AsyncOpenAI) | Komunikasi dengan 9Router via OpenAI-compatible API |
+| **Config** | python-dotenv | Membaca variabel dari file `.env` |
+| **Image Processing** | Base64 + mimetypes | Konversi gambar ke data URL untuk vision API |
 
-```bash
-git clone https://github.com/anindyapbsr/starka-ai.git
-cd starka-ai
+---
+
+## Online RAG Pipeline
+
+STARKA AI mengimplementasikan **Online RAG** (Web-Augmented Generation), di mana retriever adalah search engine live, bukan vector database statis.
+
+```
+Query Pengguna
+      │
+      ▼
+[Query Transformation]
+  _build_web_query()    → tambah tahun, lokasi, disambiguasi
+  _build_social_query() → tambah filter site: sosmed
+      │
+      ▼
+[Dual-Channel Retrieval]
+  Web (60%)    → Yahoo backend, timelimit 1 bulan
+  Sosmed (40%) → Yahoo backend + site:instagram/tiktok/twitter/youtube
+      │
+      ▼
+[Deduplication]
+  _deduplicate() → hapus URL duplikat antar channel
+      │
+      ▼
+[Format Context]
+  format_search_context() → label tiap sumber (🌐 Web / 📸 Instagram / dll.)
+      │
+      ▼
+[Augmented Prompt]
+  build_system_prompt(search_context)
+  → System Prompt + Hasil Search + Riwayat
+      │
+      ▼
+[Generation via 9Router]
+  LLM merangkum + wajib sitasi URL
 ```
 
-### 2. Buat Virtual Environment
+**Perbandingan dengan RAG Klasik:**
 
-Untuk Windows PowerShell:
+| Aspek | RAG Klasik | STARKA AI (Online RAG) |
+|---|---|---|
+| Sumber data | Vector DB (dokumen statis) | Internet (real-time) |
+| Retrieval | Semantic search (embedding) | Keyword + site filter (web search) |
+| Update data | Manual re-index | Otomatis setiap query |
+| Timelimit | Tidak ada | Default 1 bulan terakhir |
+| Multi-channel | Tidak | Web + Sosial Media |
 
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
+---
+
+## Integrasi 9Router
+
+9Router berfungsi sebagai lapisan routing yang menghubungkan bot dengan model AI yang dikonfigurasi. Bot menggunakan `AsyncOpenAI` client yang mengarah ke endpoint lokal 9Router, sehingga seluruh komunikasi ke model AI melewati gateway ini.
+
+```
+bot.py (AsyncOpenAI client)
+    base_url = http://localhost:20128/v1
+    api_key  = ROUTER_API_KEY
+         │
+         ▼
+    9Router Gateway
+    localhost:20128
+         │
+         ▼
+    Provider AI
+    (Gemini / Claude / Qwen / dll.)
 ```
 
-### 3. Instal Dependensi
+### Peran 9Router
 
-Jika repository menyediakan `requirements.txt`, jalankan:
+- Menyediakan jalur akses ke berbagai model AI yang tersedia tanpa perlu mengganti kode
+- Memisahkan logika bot dari konfigurasi provider dan model AI
+- Memungkinkan pemilihan dan pergantian model cukup melalui variabel `MODEL_GENERAL` di `.env`
+- Menyediakan informasi penggunaan dan request melalui antarmuka Usage & Analytics 9Router
+- Menangani routing, rate limiting, dan failover di sisinya sendiri
 
-```bash
-pip install -r requirements.txt
-```
+### Pemilihan Model
 
-### 4. Jalankan 9Router
-
-Pasang dan jalankan 9Router sesuai dokumentasi instalasinya. Konfigurasikan provider dan model AI yang ingin digunakan.
-
-Endpoint API lokal yang digunakan oleh aplikasi:
-
-```text
-http://localhost:20128/v1
-```
-
-Dashboard, jika tersedia pada instalasi:
-
-```text
-http://localhost:20128/dashboard
-```
-
-Pastikan alamat endpoint sesuai dengan konfigurasi di `bot.py`.
-
-## Konfigurasi
-
-Buat file `.env` di direktori utama repository. Isi variabel sesuai dengan nama konfigurasi yang dibaca oleh aplikasi.
-
-Contoh format:
+Model aktif dikonfigurasi melalui variabel environment. Konfigurasi yang digunakan mengikuti pengaturan di 9Router — model yang dipilih dan provider yang digunakan bergantung pada konfigurasi routing yang aktif.
 
 ```env
-TELEGRAM_BOT_TOKEN=isi_token_bot_telegram
-OPENAI_API_KEY=isi_api_key_9router
-OPENAI_BASE_URL=http://localhost:20128/v1
+MODEL_GENERAL=gemini/gemini-3.5-flash-lite   # untuk teks
+MODEL_VISION=gemini/gemini-3.5-flash-lite    # untuk gambar/vision
 ```
 
-**Penting:** nama variabel pada contoh di atas harus disesuaikan dengan implementasi aktual. Jangan mengunggah `.env`, token Telegram, atau API key asli ke GitHub.
+Untuk mengganti model, cukup ubah nilai variabel tersebut dan restart bot. Tidak perlu mengubah kode sama sekali.
 
-Untuk dokumentasi konfigurasi, gunakan `.env.example` yang hanya berisi nama variabel dan contoh nilai tanpa kredensial asli.
+### Monitoring Penggunaan
+
+Antarmuka Usage & Analytics pada 9Router menampilkan informasi request dan penggunaan token. Data ini dapat digunakan untuk:
+
+- Membandingkan penggunaan antar model
+- Mengamati pola input dan output token
+- Mengevaluasi efisiensi prompt dan konteks yang dikirim
+
+Data yang tercatat di log bot dan data di 9Router tidak harus identik, karena keduanya dapat menggunakan mekanisme penghitungan dan definisi token yang berbeda.
+
+---
+
+## Web Search Service
+
+`services/web_search_service.py` adalah modul inti retrieval yang mengelola seluruh logika pencarian.
+
+**Fungsi utama:**
+
+| Fungsi | Deskripsi |
+|---|---|
+| `classify_query()` | Klasifikasi on-topic / off-topic / greeting / ambiguous |
+| `search_web()` | Pencarian dual-channel: web + sosmed |
+| `_build_web_query()` | Transformasi kueri untuk web umum |
+| `_build_social_query()` | Transformasi kueri untuk sosial media |
+| `_run_ddgs_search()` | Eksekusi pencarian via DDGS dengan fallback backend |
+| `format_search_context()` | Format hasil untuk diinjeksi ke prompt |
+| `is_image_on_topic()` | Guardrail relevansi gambar |
+| `build_image_search_query()` | Ekstrak kueri pencarian dari hasil pembacaan gambar |
+
+**Backend search yang digunakan:** Yahoo (terbukti stabil), dengan fallback ke `auto` jika gagal.
+
+---
+
+## Vision & Poster Reading
+
+Alur pemrosesan gambar dirancang khusus untuk poster event dan foto wisata:
+
+```python
+# Pipeline handle_photo()
+1. Unduh foto dari Telegram
+2. Konversi ke base64 data URL
+3. Vision model baca gambar dengan prompt terstruktur
+   → ekstrak: nama event, artis, tanggal, venue, harga
+4. Guardrail: is_image_on_topic() → tolak jika tidak relevan
+5. build_image_search_query() → buat kueri dari hasil baca
+6. search_web() → cari info terkini berdasarkan kueri
+7. Generate jawaban: info gambar + hasil web + URL sitasi
+```
+
+**Format yang didukung:** JPEG, PNG, GIF, WebP (maks. 10 MB)
+
+---
+
+## Guardrail & Domain Focus
+
+Bot secara ketat dibatasi hanya untuk topik event dan wisata.
+
+**Topik yang dilayani:**
+- Event, konser, festival, pertunjukan, gigs
+- Destinasi wisata, tempat wisata, objek wisata
+- Promo perjalanan, paket wisata, tiket, hotel, penginapan
+- Jadwal, harga, lokasi, info terkini seputar event & wisata
+
+**Topik yang ditolak (contoh):**
+- Pemrograman, coding, teknologi
+- Matematika, fisika, kimia
+- Curhat, relationship, politik
+- Saham, investasi, kripto
+- Resep masak, diet, nutrisi
+
+Guardrail bekerja di dua level:
+1. **Teks**: `classify_query()` menggunakan regex pattern matching
+2. **Gambar**: `is_image_on_topic()` memeriksa hasil pembacaan vision model
+
+---
+
+## Integrasi Telegram Bot
+
+Telegram menjadi satu-satunya kanal interaksi pengguna dengan STARKA AI. Bot berjalan menggunakan mekanisme **long polling** — bot secara aktif menghubungi Telegram API untuk mengambil pesan baru, tanpa membutuhkan server publik atau webhook.
+
+### Komponen Integrasi
+
+| Komponen | Implementasi | Fungsi |
+|---|---|---|
+| **Polling** | `app.run_polling()` | Mengambil update dari Telegram secara terus-menerus |
+| **Command Handler** | `CommandHandler` | Memproses perintah `/start`, `/reset`, `/model`, `/help` |
+| **Text Handler** | `MessageHandler(filters.TEXT)` | Memproses pesan teks biasa |
+| **Photo Handler** | `MessageHandler(filters.PHOTO)` | Memproses foto/gambar yang dikirim |
+| **Concurrent Updates** | `concurrent_updates=True` | Chat berbeda diproses paralel tanpa menunggu satu sama lain |
+| **Per-chat Lock** | `asyncio.Lock` per chat ID | Pesan dalam satu chat diproses berurutan |
+
+### Perintah Bot
+
+| Perintah | Fungsi |
+|---|---|
+| `/start` | Pesan sambutan dan penjelasan kemampuan bot |
+| `/reset` | Hapus riwayat percakapan sesi saat ini |
+| `/model` | Tampilkan model AI aktif dan status web search |
+| `/help` | Tampilkan daftar perintah dan contoh pertanyaan |
+
+### Pengelolaan Konteks Percakapan
+
+Setiap chat ID memiliki `ChatState` tersendiri yang menyimpan riwayat percakapan secara terpisah. Bot mempertahankan konteks hingga 10 pesan terakhir (maksimal 12.000 karakter) agar percakapan lanjutan tetap koheren. Riwayat disimpan di memori selama bot berjalan dan dihapus saat bot di-restart atau pengguna menjalankan `/reset`.
+
+### Grup vs. Private
+
+- **Private chat**: semua pesan teks dan foto langsung diproses
+- **Grup**: bot hanya merespons jika di-mention (`@nama_bot`) atau jika pengguna membalas (reply) pesan bot
+
+### Keamanan Akses
+
+Token bot Telegram disimpan di file `.env` dan tidak boleh dipublikasikan. Akses opsional dapat dibatasi hanya ke pengguna tertentu melalui variabel `ALLOWED_USER_IDS`.
+
+---
+
+## Pencatatan dan Analitik Token
+
+STARKA AI tidak menyimpan data token ke database — pencatatan dilakukan melalui **logging** di terminal selama bot berjalan. Informasi ini berguna untuk memantau efisiensi prompt dan penggunaan model.
+
+### Yang Tercatat di Log
+
+Setiap permintaan ke 9Router menghasilkan respons yang mengandung informasi token dari provider. Log bot mencatat aktivitas berikut:
+
+| Aktivitas | Informasi yang Dicatat |
+|---|---|
+| Web search | Jumlah hasil, kueri yang digunakan, backend yang berhasil |
+| Permintaan ke LLM | Model yang digunakan, finish reason |
+| Pemrosesan gambar | Query yang diekstrak, jumlah hasil web search |
+| Error | Jenis error, pesan, traceback |
+
+### Monitoring via 9Router
+
+Informasi token yang lebih lengkap (input token, output token, total token per request) tersedia melalui antarmuka Usage & Analytics di dashboard 9Router (`localhost:20128`). Data ini mencakup:
+
+- **Input tokens**: token dari system prompt + riwayat percakapan + hasil web search + pertanyaan pengguna
+- **Output tokens**: token dari jawaban yang dihasilkan model
+- **Total tokens**: jumlah keduanya
+
+### Faktor yang Mempengaruhi Jumlah Token
+
+Jumlah input token per request dipengaruhi oleh beberapa faktor:
+
+- Panjang system prompt (termasuk instruksi guardrail dan format)
+- Jumlah hasil web search yang diinjeksi (default 5 hasil × ~450 karakter)
+- Panjang riwayat percakapan (hingga 10 pesan × panjang variabel)
+- Panjang pertanyaan pengguna
+- Panjang teks hasil pembacaan gambar (untuk pesan foto)
+
+Prompt yang lebih panjang menghasilkan lebih banyak input token. Untuk mengoptimalkan, nilai `SEARCH_MAX_RESULTS` dan `MAX_HISTORY_MESSAGES` di `.env` dapat disesuaikan.
+
+---
+
+```
+starka-bot/
+├── bot.py                          # Entry point, handler Telegram
+├── services/
+│   ├── web_search_service.py       # Online RAG: search, guardrail, query transform
+│   └── image_service.py            # Konversi gambar ke base64 data URL
+├── generated/                      # Folder sementara foto (auto-cleanup)
+├── requirements.txt                # Dependensi Python
+├── .env                            # Konfigurasi (tidak di-commit)
+├── .gitignore
+└── README.md
+```
+
+---
 
 ## Menjalankan Aplikasi
 
-1. Aktifkan virtual environment.
-2. Pastikan 9Router berjalan.
-3. Periksa konfigurasi `.env`.
-4. Jalankan chatbot:
+### Prasyarat
+
+- Python 3.11+
+- 9Router sudah berjalan di `localhost:20128`
+- Token bot Telegram dari [@BotFather](https://t.me/BotFather)
+- Koneksi internet (untuk web search)
+
+### Instalasi
 
 ```bash
+# 1. Clone repository
+git clone <url-repository>
+cd starka-bot
+
+# 2. Buat virtual environment
+python -m venv .venv
+
+# Windows
+.venv\Scripts\activate
+
+# 3. Install dependensi
+pip install -r requirements.txt
+
+# 4. Salin dan isi konfigurasi
+copy .env.example .env
+# Edit .env sesuai konfigurasi kamu
+```
+
+### Menjalankan Bot
+
+```bash
+# Pastikan 9Router sudah aktif, lalu:
 python bot.py
 ```
 
-5. Buka Telegram dan kirim pesan ke bot yang telah dikonfigurasi.
+Bot akan aktif dan mulai menerima pesan dari Telegram.
 
-Pastikan komputer yang menjalankan chatbot tetap aktif dan terhubung ke internet selama bot digunakan. Karena 9Router berjalan secara lokal, gateway tersebut juga harus tetap aktif.
+---
 
-## Struktur Repository
+## Konfigurasi Environment
 
-```text
-starka-ai/
-├── bot.py
-├── README.md
-├── .env.example
-├── .gitignore
-├── requirements.txt
-└── .venv/
+Buat file `.env` di direktori utama dengan variabel berikut:
+
+```env
+# === Telegram ===
+TELEGRAM_BOT_TOKEN=isi_token_dari_botfather
+
+# === 9Router ===
+ROUTER_API_KEY=isi_api_key_9router
+ROUTER_BASE_URL=http://localhost:20128/v1
+
+# === Model AI ===
+MODEL_GENERAL=gemini/gemini-3.5-flash-lite
+MODEL_VISION=gemini/gemini-3.5-flash-lite
+
+# === Web Search ===
+WEB_SEARCH_ENABLED=true
+SEARCH_MAX_RESULTS=5        # jumlah hasil per pencarian
+SEARCH_TIMEOUT=12           # timeout request pencarian (detik)
+
+# === Percakapan ===
+MAX_HISTORY_MESSAGES=10     # maksimal pesan tersimpan per chat
+MAX_HISTORY_CHARS=12000     # maksimal karakter total riwayat
+MAX_TOKENS=4096             # maksimal token output model
+REQUEST_TIMEOUT=60          # timeout request ke 9Router (detik)
+
+# === Akses (opsional) ===
+# ALLOWED_USER_IDS=123456,789012   # batasi akses ke user tertentu
 ```
 
-`.venv/` merupakan lingkungan Python lokal dan tidak perlu diunggah ke GitHub. Struktur ini dapat diperluas jika aplikasi nantinya memiliki modul, dokumentasi tambahan, atau pengujian otomatis.
+---
 
 ## Keamanan
 
-- Jangan mengunggah file `.env` ke repository.
-- Jangan menuliskan token Telegram atau API key langsung di kode.
-- Jangan membagikan kredensial melalui Issues, Pull Requests, atau README.
-- Jika kredensial terpublikasi, cabut dan ganti kredensial tersebut.
-- Batasi akses ke endpoint lokal dan jangan mengeksposnya ke jaringan publik tanpa pengamanan yang memadai.
+- Jangan commit file `.env` ke repository — sudah tercatat di `.gitignore`
+- Jangan tulis token Telegram atau API key langsung di kode
+- `ALLOWED_USER_IDS` dapat digunakan untuk membatasi akses bot ke pengguna tertentu
+- Endpoint 9Router (`localhost:20128`) bersifat lokal — jangan ekspos ke jaringan publik tanpa pengamanan
+- Input pengguna tidak dieksekusi sebagai kode — hanya dikirim sebagai teks ke model AI
+- File gambar sementara di folder `generated/` dihapus otomatis setelah diproses
 
-## Kolaborasi dan Pengembangan
+---
 
-Pengelolaan kode dilakukan melalui GitHub. Issues digunakan untuk mencatat pekerjaan dan masalah, sedangkan GitHub Projects digunakan untuk memantau progres pengembangan.
+## Status Proyek
 
-Untuk menjaga kualitas kode, anggota tim dapat bekerja pada branch masing-masing dan mengajukan Pull Request sebelum perubahan digabungkan ke branch utama.
+STARKA AI adalah chatbot Telegram yang berfokus pada satu domain: informasi event, konser, festival, dan wisata di Indonesia. Proyek ini menggabungkan pencarian web real-time (Online RAG), kemampuan membaca gambar/poster (Vision), guardrail topik, dan integrasi model AI melalui 9Router dalam satu aplikasi Python yang ringan.
 
-## Lisensi
+Fokus pengembangan saat ini adalah memastikan kualitas hasil pencarian, akurasi pembacaan gambar poster, dan relevansi jawaban yang dihasilkan model. Tidak ada dependensi database atau vector store — seluruh retrieval dilakukan secara real-time dari internet setiap kali ada pertanyaan.
 
-Lisensi proyek belum ditentukan.
+**Catatan:** README ini mendokumentasikan arsitektur dan komponen berdasarkan kondisi kode aktual. Sesuaikan URL repository, token, dan konfigurasi lokal sebelum dipublikasikan.
 
 ---
 
 <div align="center">
-  <strong>STARKA AI</strong>
-  <p>Telegram AI Chatbot powered by 9Router</p>
+  <strong>STARKA AI</strong><br>
+  Telegram Chatbot · Online RAG · Event & Wisata Specialist · Powered by 9Router
 </div>
